@@ -5,6 +5,7 @@ namespace App\Http\Middleware;
 use App\LogHelper;
 use App\Services\FraudCheck\MerchantSteadfastFraudCredentialResolver;
 use App\Services\FraudCheck\PluginFraudCheckFreeQuota;
+use App\Services\Store\StoreFraudQuota;
 use App\Services\WhitelistedDomainService;
 use App\Traits\ApiResponseTrait;
 use App\Traits\Util;
@@ -19,6 +20,7 @@ class ValidateWhitelistedFraudDomain
         private WhitelistedDomainService $whitelistedDomainService,
         private MerchantSteadfastFraudCredentialResolver $steadfastCredentialResolver,
         private PluginFraudCheckFreeQuota $freeQuota,
+        private StoreFraudQuota $storeFraudQuota,
     ) {}
 
     public function handle(Request $request, Closure $next)
@@ -29,6 +31,12 @@ class ValidateWhitelistedFraudDomain
             LogHelper::saveLog('Fraud check domain blocked', 'Origin or Referer header is missing');
 
             return $this->errorResponse('Origin domain missing from header', 403);
+        }
+
+        // Platform-store licenses are metered by their plan, not by the plugin
+        // daily cap or the domain whitelist. Legacy tokens never enter this branch.
+        if ($this->storeFraudQuota->applies($request)) {
+            return $next($request);
         }
 
         if ($this->whitelistedDomainService->isAllowed($requestDomain)) {

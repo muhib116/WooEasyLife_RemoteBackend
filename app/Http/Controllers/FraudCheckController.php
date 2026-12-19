@@ -6,6 +6,7 @@ use App\LogHelper;
 use App\Services\FraudCheckService;
 use App\Services\FraudCheck\PluginFraudCheckFreeQuota;
 use App\Services\OrderIntelligence\FraudCheckCoordinator;
+use App\Services\Store\StoreFraudQuota;
 use App\Services\OrderIntelligence\FraudCheckRuntimeConfig;
 use Enan\PathaoCourier\Facades\PathaoCourier;
 use Illuminate\Http\JsonResponse;
@@ -23,6 +24,7 @@ class FraudCheckController extends Controller
         private FraudCheckCoordinator $fraudCheckCoordinator,
         private FraudCheckRuntimeConfig $fraudCheckRuntimeConfig,
         private PluginFraudCheckFreeQuota $pluginFreeQuota,
+        private StoreFraudQuota $storeFraudQuota,
     ) {}
 
     public function index()
@@ -161,9 +163,14 @@ class FraudCheckController extends Controller
         try {
             if (is_array($request->data)) {
                 $phones = $this->pluginFreeQuota->countPhonesInRequest($request);
+                $storeLicense = $this->storeFraudQuota->applies($request);
 
+                if ($phones > 0 && $storeLicense && ! $this->storeFraudQuota->hasRemaining($request, $phones)) {
+                    return response()->json($this->storeFraudQuota->denyPayload($request, $phones), 429);
+                }
                 if (
                     $phones > 0
+                    && ! $storeLicense
                     && $this->pluginFreeQuota->isOnFreeTier($request)
                     && ! $this->pluginFreeQuota->hasRemaining($request, $phones)
                 ) {
@@ -172,7 +179,9 @@ class FraudCheckController extends Controller
 
                 $users = $this->fraudCheckCoordinator->checkMultiple($request, $request->data);
 
-                if ($this->pluginFreeQuota->isOnFreeTier($request) && $users !== []) {
+                if ($storeLicense && $users !== []) {
+                    $this->storeFraudQuota->consume($request, count($users));
+                } elseif ($this->pluginFreeQuota->isOnFreeTier($request) && $users !== []) {
                     $this->pluginFreeQuota->consume($request, count($users));
                     $users = array_map(
                         fn (array $row): array => [
@@ -189,8 +198,13 @@ class FraudCheckController extends Controller
                 return $this->successResponse($users);
             }
 
+            $storeLicense = $this->storeFraudQuota->applies($request);
+            if ($storeLicense && ! $this->storeFraudQuota->hasRemaining($request, 1)) {
+                return response()->json($this->storeFraudQuota->denyPayload($request, 1), 429);
+            }
             if (
-                $this->pluginFreeQuota->isOnFreeTier($request)
+                ! $storeLicense
+                && $this->pluginFreeQuota->isOnFreeTier($request)
                 && ! $this->pluginFreeQuota->hasRemaining($request, 1)
             ) {
                 return response()->json($this->pluginFreeQuota->denyPayload($request, 1), 429);
@@ -198,7 +212,9 @@ class FraudCheckController extends Controller
 
             $response = $this->fraudCheckCoordinator->checkSingle($request, $request->all());
 
-            if ($this->pluginFreeQuota->isOnFreeTier($request)) {
+            if ($storeLicense) {
+                $this->storeFraudQuota->consume($request, 1);
+            } elseif ($this->pluginFreeQuota->isOnFreeTier($request)) {
                 $this->pluginFreeQuota->consume($request, 1);
                 $response = $this->pluginFreeQuota->attachFreeAccessMeta($response, $request);
             }
@@ -246,14 +262,22 @@ class FraudCheckController extends Controller
                             'error' => 'Missing phone',
                         ];
                     } elseif (
-                        $this->pluginFreeQuota->isOnFreeTier($request)
+                        $this->storeFraudQuota->applies($request)
+                        && ! $this->storeFraudQuota->hasRemaining($request, 1)
+                    ) {
+                        $report = $this->storeFraudQuota->denyPayload($request, 1);
+                    } elseif (
+                        ! $this->storeFraudQuota->applies($request)
+                        && $this->pluginFreeQuota->isOnFreeTier($request)
                         && ! $this->pluginFreeQuota->hasRemaining($request, 1)
                     ) {
                         $report = $this->pluginFreeQuota->denyPayload($request, 1);
                     } else {
                         $report = $this->fraudCheckCoordinator->checkSingle($request, $number);
 
-                        if ($this->pluginFreeQuota->isOnFreeTier($request)) {
+                        if ($this->storeFraudQuota->applies($request)) {
+                            $this->storeFraudQuota->consume($request, 1);
+                        } elseif ($this->pluginFreeQuota->isOnFreeTier($request)) {
                             $this->pluginFreeQuota->consume($request, 1);
                             $report = $this->pluginFreeQuota->attachFreeAccessMeta($report, $request);
                         }

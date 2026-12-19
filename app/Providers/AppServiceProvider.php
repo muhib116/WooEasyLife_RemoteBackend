@@ -3,6 +3,8 @@
 namespace App\Providers;
 
 use App\Services\BlogAi\BlogAiRuntimeConfig;
+use App\Services\Store\StoreProvisioner;
+use App\Services\Store\StubStoreProvisioner;
 use App\Services\CacheRuntimeConfig;
 use App\Services\FraudCheck\BulkFraudRuntimeSettings;
 use App\Services\FraudCheck\CourierCallContext;
@@ -24,6 +26,14 @@ class AppServiceProvider extends ServiceProvider
         $this->app->singleton(KnowledgeSearchManager::class);
         $this->app->singleton(CourierCallContext::class);
         $this->app->singleton(CourierPace::class);
+        $this->app->bind(StoreProvisioner::class, function ($app) {
+            $driver = (string) config('store_platform.provision_driver');
+            if ($driver !== 'stub') {
+                throw new \RuntimeException('Store provision driver "'.$driver.'" is not available. Use stub until the VPS driver exists.');
+            }
+
+            return $app->make(StubStoreProvisioner::class);
+        });
     }
 
     /**

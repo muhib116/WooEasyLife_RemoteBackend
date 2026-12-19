@@ -22,6 +22,9 @@ use App\Http\Controllers\Plugin\EmployeeController as PluginEmployeeController;
 use App\Http\Controllers\Plugin\LandingAiController;
 use App\Http\Controllers\Plugin\ReturnAiController;
 use App\Http\Controllers\SmsController;
+use App\Http\Controllers\Store\StoreProvisionController;
+use App\Http\Controllers\Store\StoreSsoController;
+use App\Http\Controllers\Store\StoreUsageController;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Route;
@@ -305,6 +308,10 @@ Route::group(['middleware' => ['check.token', 'check.tokenDomain'], 'prefix' => 
         Route::post('/fraud-check', [FraudCheckController::class, 'check'])
             ->middleware('check.fraudWhitelist')
             ->name('fraudCheck');
+        Route::post('/store/orders/preview', [StoreUsageController::class, 'orderPreview'])->name('store.orders.preview');
+        Route::post('/store/orders/commit', [StoreUsageController::class, 'orderCommit'])->name('store.orders.commit');
+        Route::post('/store/products', [StoreUsageController::class, 'product'])->name('store.products');
+        Route::post('/store/staff', [StoreUsageController::class, 'staff'])->name('store.staff');
         Route::post('/fraud-check-stream', [FraudCheckController::class, 'checkStream'])
             ->middleware('check.fraudWhitelist')
             ->name('checkStream');
@@ -326,4 +333,17 @@ Route::group(['middleware' => ['check.token', 'check.tokenDomain'], 'prefix' => 
         Route::get('/intel/analytics/platform', [OrderIntelligenceController::class, 'analyticsPlatform'])
             ->name('intelAnalyticsPlatform');
     });
+});
+
+// Signed store provisioning. Not a merchant license route: HMAC + caller allowlist.
+Route::prefix('api/stores')->group(function () {
+    Route::post('/provision', [StoreProvisionController::class, 'provision'])
+        ->middleware('store.hmac:provision')
+        ->name('store.provision');
+    Route::post('/sso', [StoreProvisionController::class, 'issueSso'])
+        ->middleware('store.hmac:provision')
+        ->name('store.sso.issue');
+    Route::post('/sso/consume', [StoreSsoController::class, 'consume'])
+        ->middleware('store.hmac:sso')
+        ->name('store.sso.consume');
 });
