@@ -6,6 +6,7 @@ use App\Http\Controllers\Portal\DashboardController;
 use App\Http\Controllers\Portal\EmployeeController;
 use App\Http\Controllers\Portal\ForcePasswordChangeController;
 use App\Http\Controllers\Portal\PasswordSettingsController;
+use App\Http\Controllers\Portal\PathaoCredentialController;
 use App\Http\Controllers\Portal\ProfileController;
 use App\Http\Controllers\Portal\WebsiteController;
 use Illuminate\Support\Facades\Route;
@@ -80,6 +81,14 @@ Route::middleware(['auth', 'auth.active', 'merchant.portal'])
             Route::get('/profile', [ProfileController::class, 'edit'])->name('profile');
             Route::patch('/profile', [ProfileController::class, 'update'])->name('profile.update');
             Route::delete('/profile', [ProfileController::class, 'destroy'])->name('profile.destroy');
+
+            // Owner-only (checked in the controller). Every save tests the login
+            // on Pathao, so the counter stays small.
+            Route::put('/profile/pathao-credential', [PathaoCredentialController::class, 'update'])
+                ->middleware('throttle:5,60,pathao-credential')
+                ->name('profile.pathao-credential.update');
+            Route::delete('/profile/pathao-credential', [PathaoCredentialController::class, 'destroy'])
+                ->name('profile.pathao-credential.destroy');
 
             Route::get('/websites', [WebsiteController::class, 'index'])
                 ->middleware('permission:websites.view')

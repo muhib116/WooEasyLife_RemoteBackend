@@ -531,6 +531,12 @@ class PathaoFraudChecker
         $asked = false;
 
         foreach ($this->credentials->loginCandidates(self::COURIER) as $candidate) {
+            // A merchant's own login is not paired with our Hermes client, so
+            // it is only used on the merchant portal login above.
+            if (isset($candidate['merchant_user_id'])) {
+                continue;
+            }
+
             if ($this->loginGuard->resting('pathao_hermes', $candidate)) {
                 continue;
             }
@@ -588,6 +594,81 @@ class PathaoFraudChecker
     /**
      * @param  array{id: int|null, identifier: string, password: string}  $candidate
      */
+    /**
+     * Check a login a merchant typed into the portal before it joins the pool.
+     * Never reuses a cached session, so a wrong password cannot pass. On success
+     * the new session is cached for the next lookup.
+     *
+     * @return 'ok'|'rejected'|'unavailable'
+     */
+    public function verifyMerchantLogin(string $identifier, string $password): string
+    {
+        $account = [
+            'id' => null,
+            'courier' => self::COURIER,
+            'identifier' => $identifier,
+            'password' => $password,
+        ];
+
+        // This exact login is resting after an earlier failure. Asking again
+        // now would only repeat it, so the merchant is told to try later.
+        if ($this->loginGuard->resting(self::COURIER, $account)) {
+            return 'unavailable';
+        }
+
+        try {
+            // One short try: a merchant is waiting on the page, so no retries.
+            $response = Http::timeout(15)
+                ->connectTimeout(8)
+                ->withOptions([
+                    'curl' => [
+                        CURLOPT_HTTP_VERSION => CURL_HTTP_VERSION_1_1,
+                        CURLOPT_IPRESOLVE => CURL_IPRESOLVE_V4,
+                    ],
+                ])
+                ->acceptJson()
+                ->post(self::LOGIN_URL, [
+                'username' => $identifier,
+                'password' => $password,
+            ]);
+        } catch (Throwable $exception) {
+            LogHelper::saveLog('Pathao merchant credential check', 'Merchant login unreachable: '.CourierTransport::safeMessage($exception));
+
+            return 'unavailable';
+        }
+
+        $status = $response->status();
+
+        try {
+            $token = trim((string) $response->json('access_token'));
+        } catch (Throwable) {
+            $token = '';
+        }
+
+        if ($response->successful() && $token !== '') {
+            // Keeping the new session is a bonus; the login is already proven.
+            try {
+                Cache::put(
+                    $this->credentials->sessionCacheKey(self::COURIER, $identifier),
+                    $token,
+                    now()->addMinutes(self::MERCHANT_TOKEN_MINUTES),
+                );
+            } catch (Throwable) {
+                // The next lookup simply logs in again.
+            }
+
+            return 'ok';
+        }
+
+        if ($status === 429 || $status === 408 || $status >= 500) {
+            return 'unavailable';
+        }
+
+        $this->loginGuard->restAfter(self::COURIER, $account, $status);
+
+        return 'rejected';
+    }
+
     private function loginMerchant(array $candidate): ?string
     {
         $cacheKey = $this->credentials->sessionCacheKey(self::COURIER, $candidate['identifier']);

@@ -3,6 +3,7 @@
 namespace App\Models;
 
 use Illuminate\Database\Eloquent\Model;
+use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Support\Facades\Crypt;
 
 class FraudPartnerCredential extends Model
@@ -36,6 +37,27 @@ class FraudPartnerCredential extends Model
             'last_used_at' => 'datetime',
             'last_success_at' => 'datetime',
         ];
+    }
+
+    /**
+     * Couriers a merchant may add from the portal. Their rows join the same
+     * shared pool the admin manages.
+     */
+    public const MERCHANT_COURIERS = [
+        'pathao',
+    ];
+
+    /**
+     * The merchant who added this login from the portal. NULL for admin rows.
+     */
+    public function merchant(): BelongsTo
+    {
+        return $this->belongsTo(User::class, 'user_id');
+    }
+
+    public function isMerchantOwned(): bool
+    {
+        return filled($this->attributes['user_id'] ?? null);
     }
 
     public function setSecretAttribute(?string $value): void
@@ -93,6 +115,27 @@ class FraudPartnerCredential extends Model
             'updated_at' => $this->updated_at?->toIso8601String(),
             'has_secret' => filled($this->attributes['secret'] ?? null),
             'source' => 'database',
+            'user_id' => $this->isMerchantOwned() ? (int) $this->attributes['user_id'] : null,
+            'merchant' => $this->merchantSummary(),
+        ];
+    }
+
+    /**
+     * @return array{id: int, name: string|null, email: string|null, available: bool}|null
+     */
+    private function merchantSummary(): ?array
+    {
+        if (! $this->isMerchantOwned()) {
+            return null;
+        }
+
+        $merchant = $this->relationLoaded('merchant') ? $this->getRelation('merchant') : $this->merchant;
+
+        return [
+            'id' => (int) $this->attributes['user_id'],
+            'name' => $merchant?->name,
+            'email' => $merchant?->email,
+            'available' => $merchant !== null && $merchant->canAccessPlatform(),
         ];
     }
 }

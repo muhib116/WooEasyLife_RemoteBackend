@@ -57,6 +57,14 @@
                                     {{ row.source === 'env' ? '.env' : 'database' }}
                                 </span>
                                 <span
+                                    v-if="row.merchant"
+                                    class="rounded px-1.5 py-0.5 text-[11px] font-medium bg-violet-100 text-violet-800 dark:bg-violet-500/20 dark:text-violet-300"
+                                    :title="row.merchant.email || ''"
+                                >
+                                    merchant: {{ row.merchant.name || row.merchant.email || `#${row.merchant.id}` }}
+                                    <template v-if="!row.merchant.available"> (unavailable, skipped)</template>
+                                </span>
+                                <span
                                     v-if="row.source !== 'env'"
                                     class="rounded px-1.5 py-0.5 text-[11px] font-medium"
                                     :class="row.is_active
@@ -114,6 +122,7 @@
                     <label class="text-sm font-medium">Courier</label>
                     <Dropdown
                         v-model="form.courier"
+                        :disabled="editingMerchantRow"
                         :options="courierOptions"
                         option-label="label"
                         option-value="value"
@@ -135,12 +144,21 @@
                     <label class="text-sm font-medium">{{ activeMeta?.identifier_label || 'Identifier' }}</label>
                     <InputText
                         v-model="form.identifier"
+                        :disabled="editingMerchantRow"
                         class="w-full"
                         :placeholder="activeMeta?.identifier_placeholder"
                     />
                 </div>
 
-                <div class="space-y-1.5">
+                <p
+                    v-if="editingMerchantRow"
+                    class="rounded-lg bg-violet-50 px-3 py-2 text-xs text-violet-800 dark:bg-violet-500/15 dark:text-violet-200"
+                >
+                    Added by a merchant from their portal. You can switch it off, change its priority or delete it.
+                    The login and password stay the merchant's.
+                </p>
+
+                <div v-if="!editingMerchantRow" class="space-y-1.5">
                     <label class="text-sm font-medium" for="credential-password">
                         Password
                     </label>
@@ -235,6 +253,8 @@ type CredentialRow = {
     last_error: string | null;
     source: string;
     read_only?: boolean;
+    user_id?: number | null;
+    merchant?: { id: number; name: string | null; email: string | null; available: boolean } | null;
 };
 
 const props = defineProps<{
@@ -248,6 +268,7 @@ const rows = ref<CredentialRow[]>([...props.credentials]);
 const filterCourier = ref<string | null>(null);
 const dialogVisible = ref(false);
 const editingId = ref<number | null>(null);
+const editingMerchantRow = ref(false);
 const saving = ref(false);
 const deletingId = ref<number | null>(null);
 const loadingSecret = ref(false);
@@ -313,6 +334,7 @@ const resetForm = () => {
 
 const openCreate = () => {
     editingId.value = null;
+    editingMerchantRow.value = false;
     resetForm();
     copied.value = false;
     dialogVisible.value = true;
@@ -320,6 +342,7 @@ const openCreate = () => {
 
 const openEdit = async (row: CredentialRow) => {
     editingId.value = row.id;
+    editingMerchantRow.value = Boolean(row.merchant);
     form.courier = row.courier;
     form.label = row.label || "";
     form.identifier = row.identifier;
@@ -330,7 +353,8 @@ const openEdit = async (row: CredentialRow) => {
     copied.value = false;
     dialogVisible.value = true;
 
-    if (!row.id) {
+    // A merchant's password is never sent to the admin page.
+    if (!row.id || editingMerchantRow.value) {
         return;
     }
 
@@ -366,14 +390,20 @@ const saveCredential = async () => {
     saving.value = true;
     formError.value = "";
 
-    const payload = {
-        courier: form.courier,
-        label: form.label || null,
-        identifier: form.identifier,
-        secret: form.secret || null,
-        priority: form.priority,
-        is_active: form.is_active,
-    };
+    const payload = editingMerchantRow.value
+        ? {
+            label: form.label || null,
+            priority: form.priority,
+            is_active: form.is_active,
+        }
+        : {
+            courier: form.courier,
+            label: form.label || null,
+            identifier: form.identifier,
+            secret: form.secret || null,
+            priority: form.priority,
+            is_active: form.is_active,
+        };
 
     try {
         if (editingId.value) {

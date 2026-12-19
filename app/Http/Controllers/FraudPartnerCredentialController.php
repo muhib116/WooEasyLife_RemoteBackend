@@ -50,6 +50,14 @@ class FraudPartnerCredentialController extends Controller
 
     public function secret(FraudPartnerCredential $credential): JsonResponse
     {
+        // A merchant's own courier password is theirs. Admin can switch the
+        // row off or delete it, but never read it.
+        if ($credential->isMerchantOwned()) {
+            return response()->json([
+                'message' => "A merchant's own password is not shown.",
+            ], 403);
+        }
+
         $password = $credential->password;
 
         if (! filled($password)) {
@@ -65,6 +73,10 @@ class FraudPartnerCredentialController extends Controller
 
     public function update(Request $request, FraudPartnerCredential $credential): JsonResponse
     {
+        if ($credential->isMerchantOwned()) {
+            return $this->updateMerchantRow($request, $credential);
+        }
+
         $data = $this->validated($request, creating: false, existingId: $credential->id);
 
         // Clear sessions for both old and new identifiers/passwords.
@@ -97,6 +109,35 @@ class FraudPartnerCredentialController extends Controller
 
         return response()->json([
             'message' => 'Credential deleted.',
+        ]);
+    }
+
+    /**
+     * Admin may switch a merchant's row on or off, move it in the list and
+     * rename it. The login itself stays the merchant's to change.
+     */
+    private function updateMerchantRow(Request $request, FraudPartnerCredential $credential): JsonResponse
+    {
+        $data = $request->validate([
+            'label' => ['nullable', 'string', 'max:120'],
+            'is_active' => ['sometimes', 'boolean'],
+            'priority' => ['sometimes', 'integer', 'min:1', 'max:9999'],
+        ]);
+
+        if (array_key_exists('label', $data)) {
+            $credential->label = $data['label'];
+        }
+        $credential->is_active = $data['is_active'] ?? $credential->is_active;
+        $credential->priority = $data['priority'] ?? $credential->priority;
+        $credential->save();
+
+        if (! $credential->is_active) {
+            $this->resolver->forgetSessionCache($credential->courier, (string) $credential->identifier);
+        }
+
+        return response()->json([
+            'message' => 'Credential updated.',
+            'credential' => $credential->fresh('merchant')->toAdminArray(),
         ]);
     }
 

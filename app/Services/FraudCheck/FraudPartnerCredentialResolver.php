@@ -9,6 +9,8 @@ use Illuminate\Support\Facades\Schema;
 
 class FraudPartnerCredentialResolver
 {
+    private static bool $merchantColumnSeen = false;
+
     /**
      * Identifier field label per courier for the admin UI.
      *
@@ -52,6 +54,42 @@ class FraudPartnerCredentialResolver
         } catch (\Throwable) {
             return false;
         }
+    }
+
+    /**
+     * The user_id column arrives with a later migration. Until it runs, every
+     * row is an admin row and the resolver behaves exactly as before.
+     */
+    public function merchantColumnReady(): bool
+    {
+        // Once the column is seen it stays for the life of the process, so bulk
+        // runs do not ask the schema again for every number. A "not yet" is
+        // not remembered, so the column is picked up as soon as it exists.
+        if (self::$merchantColumnSeen) {
+            return true;
+        }
+
+        try {
+            $ready = $this->tableReady()
+                && Schema::hasColumn('fraud_partner_credentials', 'user_id');
+        } catch (\Throwable) {
+            return false;
+        }
+
+        if ($ready) {
+            self::$merchantColumnSeen = true;
+        }
+
+        return $ready;
+    }
+
+    /**
+     * Forget the cached courier session of one login only, so a merchant
+     * change does not log every other account out.
+     */
+    public function forgetSessionCache(string $courier, string $identifier): void
+    {
+        Cache::forget($this->sessionCacheKey(strtolower(trim($courier)), $identifier));
     }
 
     public function isConfigured(string $courier): bool
@@ -99,7 +137,7 @@ class FraudPartnerCredentialResolver
                 continue;
             }
 
-            $db[] = [
+            $candidate = [
                 'id' => (int) $row->id,
                 'courier' => $courier,
                 'identifier' => (string) $row->identifier,
@@ -107,6 +145,13 @@ class FraudPartnerCredentialResolver
                 'label' => $row->label,
                 'source' => 'database',
             ];
+
+            // Only merchant rows carry this key, so admin rows stay unchanged.
+            if ($this->merchantColumnReady() && filled($row->getAttribute('user_id'))) {
+                $candidate['merchant_user_id'] = (int) $row->getAttribute('user_id');
+            }
+
+            $db[] = $candidate;
         }
 
         if ($randomize && count($db) > 1) {
@@ -175,6 +220,7 @@ class FraudPartnerCredentialResolver
         }
 
         $query = FraudPartnerCredential::query()
+            ->when($this->merchantColumnReady(), fn ($q) => $q->with('merchant'))
             ->orderBy('courier')
             ->orderBy('priority')
             ->orderBy('id');
@@ -302,6 +348,14 @@ class FraudPartnerCredentialResolver
         return FraudPartnerCredential::query()
             ->where('courier', $courier)
             ->where('is_active', true)
+            ->when($this->merchantColumnReady(), function ($query): void {
+                // Admin rows always count. A merchant row counts only while its
+                // merchant exists (not deleted) and may use the platform.
+                $query->where(function ($inner): void {
+                    $inner->whereNull('user_id')
+                        ->orWhereHas('merchant', fn ($merchant) => $merchant->where('status', true));
+                });
+            })
             ->orderBy('priority')
             ->orderBy('id')
             ->get();

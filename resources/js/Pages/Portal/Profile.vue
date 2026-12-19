@@ -18,6 +18,14 @@
                 />
             </PageCard>
 
+            <PageCard
+                v-if="pathaoCredential"
+                title="Pathao Credential"
+                description="Add your own Pathao login to WooEasyLife fraud checks"
+            >
+                <PathaoCredentialForm :credential="pathaoCredential" class="max-w-xl" />
+            </PageCard>
+
             <PageCard title="Delete Account" description="Permanently remove your account and data">
                 <DeleteUserForm destroy-route="portal.profile.destroy" class="max-w-xl" />
             </PageCard>
@@ -31,9 +39,14 @@ import DeleteUserForm from "@/Pages/Profile/Partials/DeleteUserForm.vue";
 import UpdateProfileInformationForm from "@/Pages/Profile/Partials/UpdateProfileInformationForm.vue";
 import PageHeader from "@/components/PageHeader.vue";
 import PageCard from "@/Pages/Users/fragments/PageCard.vue";
+import PathaoCredentialForm from "@/Pages/Portal/fragments/PathaoCredentialForm.vue";
 
 defineProps({
     mustVerifyEmail: Boolean,
     status: String,
+    pathaoCredential: {
+        type: Object,
+        default: null,
+    },
 });
 </script>

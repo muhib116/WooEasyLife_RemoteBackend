@@ -19,6 +19,7 @@ class ProfileController extends Controller
         return Inertia::render('Portal/Profile', [
             'mustVerifyEmail' => $request->user() instanceof MustVerifyEmail,
             'status' => session('status'),
+            'pathaoCredential' => PathaoCredentialController::presentFor($request->user()),
         ]);
     }
 
