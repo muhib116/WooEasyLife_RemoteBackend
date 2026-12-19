@@ -25,6 +25,13 @@ jobs:
           extensions: mbstring, xml, ctype, iconv, intl, pdo_mysql, dom, filter, gd, json, bcmath
 
       - name: 🔨 Build frontend (Vite)
+        env:
+          # Used only if the live site will not hand the runner its manifest
+          # over HTTP; the old assets are then read over FTP instead.
+          PRESERVE_FTP_SERVER: ${{ secrets.APP_FTP_SERVER }}
+          PRESERVE_FTP_USERNAME: ${{ secrets.APP_FTP_USERNAME }}
+          PRESERVE_FTP_PASSWORD: ${{ secrets.APP_FTP_PASSWORD }}
+          PRESERVE_FTP_BUILD_DIR: public/build
         run: |
           npm ci
           npm run build
